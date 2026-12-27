@@ -41,6 +41,7 @@ services:
         arguments:
             $tierRepository: '@loyalty.repository.tier'
             $configProvider: '@Abderrahim\SyliusLoyaltyPlugin\Service\LoyaltyConfigurationProviderInterface'
+            $eventDispatcher: '@event_dispatcher'
 
     Abderrahim\SyliusLoyaltyPlugin\Service\TierEvaluatorInterface:
         alias: Abderrahim\SyliusLoyaltyPlugin\Service\TierEvaluator
@@ -140,6 +141,10 @@ services:
         tags:
             - { name: controller.service_arguments }
 
+    Abderrahim\SyliusLoyaltyPlugin\EventListener\ApiOrderCompletedHandler:
+        arguments:
+            $orderRepository: '@sylius.repository.order'
+
     # --- Workflow Listeners ---
 
     Abderrahim\SyliusLoyaltyPlugin\EventListener\Workflow\DeductPointsOnOrderCompleteListener:
@@ -150,14 +155,12 @@ services:
     Abderrahim\SyliusLoyaltyPlugin\EventListener\Workflow\RestorePointsOnOrderCancelListener:
         arguments:
             $accountRepository: '@loyalty.repository.account'
-            $transactionRepository: '@loyalty.repository.point_transaction'
             $balanceManager: '@Abderrahim\SyliusLoyaltyPlugin\Service\LoyaltyBalanceManagerInterface'
             $entityManager: '@doctrine.orm.entity_manager'
 
     Abderrahim\SyliusLoyaltyPlugin\EventListener\Workflow\RestorePointsOnPaymentRefundListener:
         arguments:
             $accountRepository: '@loyalty.repository.account'
-            $transactionRepository: '@loyalty.repository.point_transaction'
             $balanceManager: '@Abderrahim\SyliusLoyaltyPlugin\Service\LoyaltyBalanceManagerInterface'
             $entityManager: '@doctrine.orm.entity_manager'
 

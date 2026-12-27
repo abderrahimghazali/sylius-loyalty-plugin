@@ -25,6 +25,8 @@ class PointTransaction implements PointTransactionInterface
 
     protected bool $expired = false;
 
+    protected ?int $remainingPoints = null;
+
     protected ?\DateTimeInterface $createdAt = null;
 
     public function __construct()
@@ -105,6 +107,21 @@ class PointTransaction implements PointTransactionInterface
     public function setExpired(bool $expired): void
     {
         $this->expired = $expired;
+    }
+
+    public function getRemainingPoints(): int
+    {
+        if ($this->type->isDebit() || $this->expired) {
+            return 0;
+        }
+
+        // Rows written before this column existed count as untouched
+        return $this->remainingPoints ?? $this->points;
+    }
+
+    public function setRemainingPoints(int $remainingPoints): void
+    {
+        $this->remainingPoints = max(0, $remainingPoints);
     }
 
     public function getCreatedAt(): ?\DateTimeInterface

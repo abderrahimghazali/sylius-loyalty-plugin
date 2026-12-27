@@ -22,6 +22,13 @@ interface PointTransactionRepositoryInterface extends RepositoryInterface
     /** @return PointTransactionInterface[] */
     public function findPaginatedByLoyaltyAccount(LoyaltyAccountInterface $account, int $page = 1, int $perPage = 20): array;
 
+    /**
+     * Credits that still hold points, the ones expiring soonest first.
+     *
+     * @return PointTransactionInterface[]
+     */
+    public function findOpenCredits(LoyaltyAccountInterface $account): array;
+
     public function findEarnByOrder(LoyaltyAccountInterface $account, OrderInterface $order): ?PointTransactionInterface;
 
     public function findBonusByDescription(LoyaltyAccountInterface $account, string $description): ?PointTransactionInterface;

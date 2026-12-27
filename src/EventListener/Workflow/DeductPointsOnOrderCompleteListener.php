@@ -51,20 +51,28 @@ final class DeductPointsOnOrderCompleteListener
 
         $account = $this->balanceManager->getOrCreateAccount($customer);
 
-        // Lock the account row to prevent concurrent double-spend
-        $this->entityManager->find($account::class, $account->getId(), LockMode::PESSIMISTIC_WRITE);
-        $this->entityManager->refresh($account);
+        if ($account->getId() !== null) {
+            // Lock the account row to prevent concurrent double-spend
+            $this->entityManager->find($account::class, $account->getId(), LockMode::PESSIMISTIC_WRITE);
+            $this->entityManager->refresh($account);
+        }
 
-        // Final guard: don't deduct more than available
-        $effectivePoints = min($pointsToRedeem, $account->getPointsBalance());
-        if ($effectivePoints <= 0) {
-            return;
+        // The order carries a discount worth $pointsToRedeem. Sylius re-processes the cart right before
+        // completing it, so this only happens when another checkout spent the points in the meantime:
+        // abort rather than let the discount through unpaid.
+        if ($account->getPointsBalance() < $pointsToRedeem) {
+            throw new \DomainException(sprintf(
+                'Order %s redeems %d loyalty points but only %d are available.',
+                $order->getTokenValue(),
+                $pointsToRedeem,
+                $account->getPointsBalance(),
+            ));
         }
 
         $this->balanceManager->addTransaction(
             $account,
             TransactionType::Redeem,
-            $effectivePoints,
+            $pointsToRedeem,
             sprintf('Points redeemed for order #%s', $order->getNumber()),
             $order,
         );

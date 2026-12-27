@@ -233,23 +233,104 @@ final class LoyaltyBalanceManagerTest extends TestCase
 
     public function test_revoke_points_for_order(): void
     {
-        $customer = $this->createMock(CustomerInterface::class);
-        $order = $this->createMock(OrderInterface::class);
-        $order->method('getCustomer')->willReturn($customer);
-        $order->method('getNumber')->willReturn('000001');
+        $order = $this->createOrder();
 
         $account = new LoyaltyAccount();
-        $account->creditPoints(100);
+        $earnTransaction = $this->manager->addTransaction($account, TransactionType::Earn, 100);
         $this->accountRepository->method('findOneByCustomer')->willReturn($account);
-
-        $earnTransaction = $this->createMock(PointTransactionInterface::class);
-        $earnTransaction->method('getPoints')->willReturn(100);
         $this->transactionRepository->method('findEarnByOrder')->willReturn($earnTransaction);
 
         $result = $this->manager->revokePointsForOrder($order);
 
         $this->assertNotNull($result);
         $this->assertSame(0, $account->getPointsBalance());
+        $this->assertSame(0, $account->getLifetimePoints());
+        // Closed, so the expiry command cannot take these points a second time
+        $this->assertTrue($earnTransaction->isExpired());
+        $this->assertSame(0, $earnTransaction->getRemainingPoints());
+    }
+
+    public function test_revoke_skips_points_that_already_expired(): void
+    {
+        $order = $this->createOrder();
+
+        $account = new LoyaltyAccount();
+        $earnTransaction = $this->manager->addTransaction($account, TransactionType::Earn, 100);
+        $this->manager->expireTransaction($earnTransaction);
+        $this->manager->addTransaction($account, TransactionType::Earn, 50);
+
+        $this->accountRepository->method('findOneByCustomer')->willReturn($account);
+        $this->transactionRepository->method('findEarnByOrder')->willReturn($earnTransaction);
+
+        $this->assertNull($this->manager->revokePointsForOrder($order));
+        $this->assertSame(50, $account->getPointsBalance());
+    }
+
+    // --- expireTransaction ---
+
+    public function test_expiry_only_removes_points_that_were_not_spent(): void
+    {
+        $account = new LoyaltyAccount();
+        $this->setId($account, 1);
+
+        $oldEarn = $this->manager->addTransaction($account, TransactionType::Earn, 100);
+        $this->transactionRepository->method('findOpenCredits')->willReturnCallback(
+            fn () => array_filter([$oldEarn], fn (PointTransactionInterface $t) => $t->getRemainingPoints() > 0),
+        );
+
+        $this->manager->addTransaction($account, TransactionType::Redeem, 80);
+        $this->manager->addTransaction($account, TransactionType::Earn, 100);
+
+        $this->assertSame(20, $oldEarn->getRemainingPoints());
+
+        $expiry = $this->manager->expireTransaction($oldEarn);
+
+        $this->assertNotNull($expiry);
+        $this->assertSame(20, $expiry->getPoints());
+        $this->assertSame(100, $account->getPointsBalance());
+        $this->assertTrue($oldEarn->isExpired());
+    }
+
+    public function test_expiring_fully_spent_points_changes_nothing(): void
+    {
+        $account = new LoyaltyAccount();
+        $earn = $this->manager->addTransaction($account, TransactionType::Earn, 100);
+        $earn->setRemainingPoints(0);
+
+        $this->assertNull($this->manager->expireTransaction($earn));
+        $this->assertSame(100, $account->getPointsBalance());
+        $this->assertTrue($earn->isExpired());
+    }
+
+    // --- restorePointsForOrder ---
+
+    public function test_restored_points_do_not_count_toward_lifetime(): void
+    {
+        $order = $this->createOrder();
+
+        $account = new LoyaltyAccount();
+        $this->manager->addTransaction($account, TransactionType::Earn, 300);
+        $redeem = $this->manager->addTransaction($account, TransactionType::Redeem, 200);
+
+        $this->accountRepository->method('findOneByCustomer')->willReturn($account);
+        $this->transactionRepository->method('findRedeemByOrder')->willReturn($redeem);
+        $this->transactionRepository->method('findRestoreByOrder')->willReturn(null);
+
+        $this->assertNotNull($this->manager->restorePointsForOrder($order));
+        $this->assertSame(300, $account->getPointsBalance());
+        $this->assertSame(300, $account->getLifetimePoints());
+    }
+
+    public function test_restore_is_idempotent(): void
+    {
+        $order = $this->createOrder();
+
+        $account = new LoyaltyAccount();
+        $this->accountRepository->method('findOneByCustomer')->willReturn($account);
+        $this->transactionRepository->method('findRedeemByOrder')->willReturn(new PointTransaction());
+        $this->transactionRepository->method('findRestoreByOrder')->willReturn(new PointTransaction());
+
+        $this->assertNull($this->manager->restorePointsForOrder($order));
     }
 
     public function test_revoke_skips_when_no_earn_transaction(): void
@@ -265,5 +346,19 @@ final class LoyaltyBalanceManagerTest extends TestCase
         $result = $this->manager->revokePointsForOrder($order);
 
         $this->assertNull($result);
+    }
+
+    private function createOrder(): OrderInterface&MockObject
+    {
+        $order = $this->createMock(OrderInterface::class);
+        $order->method('getCustomer')->willReturn($this->createMock(CustomerInterface::class));
+        $order->method('getNumber')->willReturn('000001');
+
+        return $order;
+    }
+
+    private function setId(LoyaltyAccount $account, int $id): void
+    {
+        (new \ReflectionProperty(LoyaltyAccount::class, 'id'))->setValue($account, $id);
     }
 }

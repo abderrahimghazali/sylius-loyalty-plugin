@@ -103,10 +103,17 @@ class LoyaltyAccount implements LoyaltyAccountInterface
         }
     }
 
-    public function creditPoints(int $points): void
+    public function creditPoints(int $points, bool $countsTowardLifetime = true): void
     {
         $this->pointsBalance += $points;
-        $this->lifetimePoints += $points;
+        if ($countsTowardLifetime) {
+            $this->lifetimePoints += $points;
+        }
+    }
+
+    public function revokeLifetimePoints(int $points): void
+    {
+        $this->lifetimePoints = max(0, $this->lifetimePoints - $points);
     }
 
     public function debitPoints(int $points): void

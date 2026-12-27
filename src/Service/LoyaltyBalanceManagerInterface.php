@@ -26,7 +26,17 @@ interface LoyaltyBalanceManagerInterface
 
     public function awardPointsForOrder(OrderInterface $order): ?PointTransactionInterface;
 
-    public function revokePointsForOrder(OrderInterface $order): ?PointTransactionInterface;
+    public function revokePointsForOrder(OrderInterface $order, string $reason = 'cancelled'): ?PointTransactionInterface;
 
-    public function revokeBonusForOrder(OrderInterface $order): ?PointTransactionInterface;
+    public function revokeBonusForOrder(OrderInterface $order, string $reason = 'cancelled'): ?PointTransactionInterface;
+
+    /**
+     * Gives back the points redeemed on an order. They do not count toward lifetime points.
+     */
+    public function restorePointsForOrder(OrderInterface $order, string $reason = 'cancelled'): ?PointTransactionInterface;
+
+    /**
+     * Expires whatever is left of an earn or bonus transaction.
+     */
+    public function expireTransaction(PointTransactionInterface $transaction): ?PointTransactionInterface;
 }

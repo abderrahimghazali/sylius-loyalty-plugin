@@ -54,6 +54,22 @@ final class LoyaltyBalanceManager implements LoyaltyBalanceManagerInterface
         ?OrderInterface $order = null,
         ?ChannelInterface $channel = null,
     ): PointTransactionInterface {
+        return $this->record($account, $type, $points, $description, $order, $channel);
+    }
+
+    /**
+     * @param int|null $consume for debits, how many points to take from the oldest credits (defaults to the full debit)
+     */
+    private function record(
+        LoyaltyAccountInterface $account,
+        TransactionType $type,
+        int $points,
+        ?string $description = null,
+        ?OrderInterface $order = null,
+        ?ChannelInterface $channel = null,
+        bool $countsTowardLifetime = true,
+        ?int $consume = null,
+    ): PointTransactionInterface {
         /** @var PointTransactionInterface $transaction */
         $transaction = $this->transactionFactory->createNew();
         $transaction->setType($type);
@@ -81,9 +97,11 @@ final class LoyaltyBalanceManager implements LoyaltyBalanceManagerInterface
             $transaction->setPoints($safePoints);
             $account->addTransaction($transaction);
             $account->debitPoints($safePoints);
+            $this->consumeOldestCredits($account, min($consume ?? $safePoints, $safePoints));
         } else {
+            $transaction->setRemainingPoints($points);
             $account->addTransaction($transaction);
-            $account->creditPoints($points);
+            $account->creditPoints($points, $countsTowardLifetime);
         }
 
         // Re-evaluate tier
@@ -92,6 +110,26 @@ final class LoyaltyBalanceManager implements LoyaltyBalanceManagerInterface
         $this->entityManager->persist($transaction);
 
         return $transaction;
+    }
+
+    /**
+     * Keeps track of which credits a debit used up, so expiry only removes points that are still unspent.
+     */
+    private function consumeOldestCredits(LoyaltyAccountInterface $account, int $points): void
+    {
+        if ($points <= 0 || $account->getId() === null) {
+            return;
+        }
+
+        foreach ($this->transactionRepository->findOpenCredits($account) as $credit) {
+            $taken = min($points, $credit->getRemainingPoints());
+            $credit->setRemainingPoints($credit->getRemainingPoints() - $taken);
+            $points -= $taken;
+
+            if ($points <= 0) {
+                return;
+            }
+        }
     }
 
     public function awardPointsForOrder(OrderInterface $order): ?PointTransactionInterface
@@ -132,14 +170,9 @@ final class LoyaltyBalanceManager implements LoyaltyBalanceManagerInterface
         );
     }
 
-    public function revokePointsForOrder(OrderInterface $order): ?PointTransactionInterface
+    public function revokePointsForOrder(OrderInterface $order, string $reason = 'cancelled'): ?PointTransactionInterface
     {
-        $customer = $order->getCustomer();
-        if ($customer === null) {
-            return null;
-        }
-
-        $account = $this->accountRepository->findOneByCustomer($customer);
+        $account = $this->findAccountForOrder($order);
         if ($account === null) {
             return null;
         }
@@ -155,24 +188,12 @@ final class LoyaltyBalanceManager implements LoyaltyBalanceManagerInterface
             return null;
         }
 
-        return $this->addTransaction(
-            $account,
-            TransactionType::Deduct,
-            $earnTransaction->getPoints(),
-            sprintf('Points revoked for cancelled order #%s', $order->getNumber()),
-            $order,
-            $order->getChannel(),
-        );
+        return $this->revoke($account, $earnTransaction, $order, sprintf('Points revoked for %s order #%s', $reason, $order->getNumber()));
     }
 
-    public function revokeBonusForOrder(OrderInterface $order): ?PointTransactionInterface
+    public function revokeBonusForOrder(OrderInterface $order, string $reason = 'cancelled'): ?PointTransactionInterface
     {
-        $customer = $order->getCustomer();
-        if ($customer === null) {
-            return null;
-        }
-
-        $account = $this->accountRepository->findOneByCustomer($customer);
+        $account = $this->findAccountForOrder($order);
         if ($account === null) {
             return null;
         }
@@ -182,21 +203,96 @@ final class LoyaltyBalanceManager implements LoyaltyBalanceManagerInterface
             return null;
         }
 
-        // Idempotency: check if bonus was already revoked for this order
-        // Reuse findDeductByOrder — a Deduct transaction linked to this order with matching points
-        // We check description to distinguish earn-revoke from bonus-revoke
+        // Idempotency: a Deduct transaction on this order whose description starts with "Bonus revoked"
         $existingDeduct = $this->transactionRepository->findBonusDeductByOrder($account, $order);
         if ($existingDeduct !== null) {
             return null;
         }
 
-        return $this->addTransaction(
+        return $this->revoke($account, $bonusTransaction, $order, sprintf('Bonus revoked for %s order #%s', $reason, $order->getNumber()));
+    }
+
+    public function restorePointsForOrder(OrderInterface $order, string $reason = 'cancelled'): ?PointTransactionInterface
+    {
+        $account = $this->findAccountForOrder($order);
+        if ($account === null) {
+            return null;
+        }
+
+        $redeemTransaction = $this->transactionRepository->findRedeemByOrder($account, $order);
+        if ($redeemTransaction === null || $this->transactionRepository->findRestoreByOrder($account, $order) !== null) {
+            return null;
+        }
+
+        return $this->record(
+            $account,
+            TransactionType::Adjust,
+            $redeemTransaction->getPoints(),
+            sprintf('Points restored for %s order #%s', $reason, $order->getNumber()),
+            $order,
+            countsTowardLifetime: false,
+        );
+    }
+
+    public function expireTransaction(PointTransactionInterface $transaction): ?PointTransactionInterface
+    {
+        $account = $transaction->getLoyaltyAccount();
+        $remaining = $transaction->getRemainingPoints();
+
+        $transaction->setRemainingPoints(0);
+        $transaction->setExpired(true);
+
+        if ($account === null || $remaining <= 0) {
+            return null;
+        }
+
+        return $this->record(
+            $account,
+            TransactionType::Expire,
+            $remaining,
+            sprintf('Points expired (earned on %s)', $transaction->getCreatedAt()?->format('Y-m-d')),
+            consume: 0,
+        );
+    }
+
+    private function findAccountForOrder(OrderInterface $order): ?LoyaltyAccountInterface
+    {
+        $customer = $order->getCustomer();
+
+        return $customer !== null ? $this->accountRepository->findOneByCustomer($customer) : null;
+    }
+
+    /**
+     * Takes back an earn or bonus: closes the original so it cannot expire later, and removes it from lifetime points.
+     */
+    private function revoke(
+        LoyaltyAccountInterface $account,
+        PointTransactionInterface $original,
+        OrderInterface $order,
+        string $description,
+    ): ?PointTransactionInterface {
+        // Already expired: those points are gone, there is nothing left to take back
+        if ($original->isExpired()) {
+            return null;
+        }
+
+        $unspent = $original->getRemainingPoints();
+        $original->setRemainingPoints(0);
+        $original->setExpired(true);
+        $account->revokeLifetimePoints($original->getPoints());
+
+        $deduction = $this->record(
             $account,
             TransactionType::Deduct,
-            $bonusTransaction->getPoints(),
-            sprintf('Bonus revoked for cancelled order #%s', $order->getNumber()),
+            $original->getPoints(),
+            $description,
             $order,
             $order->getChannel(),
+            consume: $original->getPoints() - $unspent,
         );
+
+        $this->tierEvaluator->evaluate($account, $order->getChannel(), true);
+
+        return $deduction;
     }
 }

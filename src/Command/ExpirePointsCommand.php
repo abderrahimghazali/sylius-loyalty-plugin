@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Abderrahim\SyliusLoyaltyPlugin\Command;
 
-use Abderrahim\SyliusLoyaltyPlugin\Enum\TransactionType;
 use Abderrahim\SyliusLoyaltyPlugin\Repository\PointTransactionRepositoryInterface;
 use Abderrahim\SyliusLoyaltyPlugin\Service\LoyaltyBalanceManagerInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -40,19 +39,7 @@ final class ExpirePointsCommand extends Command
             $batch = $this->transactionRepository->findExpirableTransactions($now, self::BATCH_SIZE);
 
             foreach ($batch as $transaction) {
-                $account = $transaction->getLoyaltyAccount();
-                if ($account === null) {
-                    continue;
-                }
-
-                $transaction->setExpired(true);
-
-                $this->balanceManager->addTransaction(
-                    $account,
-                    TransactionType::Expire,
-                    $transaction->getPoints(),
-                    sprintf('Points expired (earned on %s)', $transaction->getCreatedAt()?->format('Y-m-d')),
-                );
+                $this->balanceManager->expireTransaction($transaction);
 
                 ++$count;
             }

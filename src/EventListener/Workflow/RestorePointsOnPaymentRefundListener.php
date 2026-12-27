@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Abderrahim\SyliusLoyaltyPlugin\EventListener\Workflow;
 
 use Abderrahim\SyliusLoyaltyPlugin\Entity\Order\LoyaltyOrderInterface;
-use Abderrahim\SyliusLoyaltyPlugin\Enum\TransactionType;
 use Abderrahim\SyliusLoyaltyPlugin\Repository\LoyaltyAccountRepositoryInterface;
-use Abderrahim\SyliusLoyaltyPlugin\Repository\PointTransactionRepositoryInterface;
 use Abderrahim\SyliusLoyaltyPlugin\Service\LoyaltyBalanceManagerInterface;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
@@ -17,7 +15,8 @@ use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\Workflow\Event\CompletedEvent;
 
 /**
- * When a payment is refunded, restore any points that were redeemed for that order.
+ * When an order is fully refunded, reverse its loyalty effects like a cancellation does:
+ * revoke the points it earned and restore the points it redeemed.
  *
  * Workflow: sylius_payment, transition: refund
  */
@@ -26,7 +25,6 @@ final class RestorePointsOnPaymentRefundListener
 {
     public function __construct(
         private readonly LoyaltyAccountRepositoryInterface $accountRepository,
-        private readonly PointTransactionRepositoryInterface $transactionRepository,
         private readonly LoyaltyBalanceManagerInterface $balanceManager,
         private readonly EntityManagerInterface $entityManager,
     ) {
@@ -35,7 +33,6 @@ final class RestorePointsOnPaymentRefundListener
     public function __invoke(CompletedEvent $event): void
     {
         $payment = $event->getSubject();
-
         if (!$payment instanceof PaymentInterface) {
             return;
         }
@@ -43,6 +40,13 @@ final class RestorePointsOnPaymentRefundListener
         $order = $payment->getOrder();
         if (!$order instanceof OrderInterface || !$order instanceof LoyaltyOrderInterface) {
             return;
+        }
+
+        // Another payment of this order is still paid: the order is only partly refunded
+        foreach ($order->getPayments() as $otherPayment) {
+            if ($otherPayment !== $payment && $otherPayment->getState() === PaymentInterface::STATE_COMPLETED) {
+                return;
+            }
         }
 
         $customer = $order->getCustomer();
@@ -59,25 +63,9 @@ final class RestorePointsOnPaymentRefundListener
         $this->entityManager->find($account::class, $account->getId(), LockMode::PESSIMISTIC_WRITE);
         $this->entityManager->refresh($account);
 
-        // Find the redeem transaction for this order via DB query
-        $redeemTransaction = $this->transactionRepository->findRedeemByOrder($account, $order);
-        if ($redeemTransaction === null) {
-            return;
-        }
-
-        // Check we haven't already restored via DB query (re-check after lock)
-        $existing = $this->transactionRepository->findRestoreByOrder($account, $order);
-        if ($existing !== null) {
-            return;
-        }
-
-        $this->balanceManager->addTransaction(
-            $account,
-            TransactionType::Adjust,
-            $redeemTransaction->getPoints(),
-            sprintf('Points restored for refunded order #%s', $order->getNumber()),
-            $order,
-        );
+        $this->balanceManager->revokePointsForOrder($order, 'refunded');
+        $this->balanceManager->revokeBonusForOrder($order, 'refunded');
+        $this->balanceManager->restorePointsForOrder($order, 'refunded');
 
         $this->entityManager->flush();
     }

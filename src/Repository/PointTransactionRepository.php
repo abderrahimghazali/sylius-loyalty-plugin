@@ -65,6 +65,25 @@ class PointTransactionRepository extends EntityRepository implements PointTransa
             ->getResult();
     }
 
+    public function findOpenCredits(LoyaltyAccountInterface $account): array
+    {
+        return $this->createQueryBuilder('pt')
+            ->addSelect('CASE WHEN pt.expiresAt IS NULL THEN 1 ELSE 0 END AS HIDDEN neverExpires')
+            ->andWhere('pt.loyaltyAccount = :account')
+            ->andWhere('pt.type IN (:creditTypes)')
+            ->andWhere('pt.expired = :notExpired')
+            ->andWhere('pt.remainingPoints IS NULL OR pt.remainingPoints > 0')
+            ->setParameter('account', $account)
+            ->setParameter('creditTypes', [TransactionType::Earn->value, TransactionType::Bonus->value, TransactionType::Adjust->value])
+            ->setParameter('notExpired', false)
+            ->orderBy('neverExpires', 'ASC')
+            ->addOrderBy('pt.expiresAt', 'ASC')
+            ->addOrderBy('pt.createdAt', 'ASC')
+            ->addOrderBy('pt.id', 'ASC')
+            ->getQuery()
+            ->getResult();
+    }
+
     public function findEarnByOrder(LoyaltyAccountInterface $account, OrderInterface $order): ?PointTransactionInterface
     {
         return $this->createQueryBuilder('pt')

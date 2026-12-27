@@ -85,7 +85,7 @@ final class DeductPointsOnOrderCompleteListenerTest extends TestCase
         ($this->listener)($this->createCompletedEvent($order));
     }
 
-    public function test_clamps_to_available_balance(): void
+    public function test_refuses_to_complete_when_points_are_no_longer_available(): void
     {
         $customer = $this->createMock(CustomerInterface::class);
         $order = $this->createMock(DeductTestOrderStub::class);
@@ -98,26 +98,8 @@ final class DeductPointsOnOrderCompleteListenerTest extends TestCase
         $this->balanceManager->method('getOrCreateAccount')->willReturn($account);
         $this->entityManager->method('find')->willReturn($account);
 
-        $this->balanceManager->expects($this->once())
-            ->method('addTransaction')
-            ->with($account, $this->anything(), 100, $this->anything(), $order);
-
-        ($this->listener)($this->createCompletedEvent($order));
-    }
-
-    public function test_skips_when_balance_is_zero(): void
-    {
-        $customer = $this->createMock(CustomerInterface::class);
-        $order = $this->createMock(DeductTestOrderStub::class);
-        $order->method('getPointsToRedeem')->willReturn(100);
-        $order->method('getCustomer')->willReturn($customer);
-
-        $account = new LoyaltyAccount(); // 0 balance
-
-        $this->balanceManager->method('getOrCreateAccount')->willReturn($account);
-        $this->entityManager->method('find')->willReturn($account);
-
         $this->balanceManager->expects($this->never())->method('addTransaction');
+        $this->expectException(\DomainException::class);
 
         ($this->listener)($this->createCompletedEvent($order));
     }

@@ -11,7 +11,7 @@ interface TierEvaluatorInterface
 {
     /**
      * Evaluate and assign the correct tier based on lifetime points.
-     * Tiers only go up, never demote.
+     * Tiers only go up, unless $allowDowngrade is set (used when earned points are revoked).
      */
-    public function evaluate(LoyaltyAccountInterface $account, ?ChannelInterface $channel = null): void;
+    public function evaluate(LoyaltyAccountInterface $account, ?ChannelInterface $channel = null, bool $allowDowngrade = false): void;
 }

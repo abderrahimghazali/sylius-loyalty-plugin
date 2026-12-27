@@ -164,8 +164,9 @@ final class LoyaltyRedemptionController
 
     private function findOrder(string $tokenValue): ?OrderInterface
     {
+        // Points can only be applied to or removed from a cart, never a placed order
         /** @var OrderInterface|null $order */
-        $order = $this->orderRepository->findOneBy(['tokenValue' => $tokenValue]);
+        $order = $this->orderRepository->findOneBy(['tokenValue' => $tokenValue, 'state' => OrderInterface::STATE_CART]);
 
         return $order;
     }

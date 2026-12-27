@@ -36,7 +36,9 @@ interface LoyaltyAccountInterface extends ResourceInterface, TimestampableInterf
 
     public function addTransaction(PointTransactionInterface $transaction): void;
 
-    public function creditPoints(int $points): void;
+    public function creditPoints(int $points, bool $countsTowardLifetime = true): void;
+
+    public function revokeLifetimePoints(int $points): void;
 
     public function debitPoints(int $points): void;
 }

@@ -31,6 +31,7 @@
             </options>
         </field>
 
+        <field name="remainingPoints" column="remaining_points" type="integer" nullable="true"/>
         <field name="createdAt" column="created_at" type="datetime" nullable="false"/>
 
         <many-to-one field="loyaltyAccount"

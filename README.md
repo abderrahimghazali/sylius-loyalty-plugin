@@ -38,7 +38,7 @@ SyliusLoyaltyPlugin adds a complete loyalty program to any Sylius 2.x store. Cus
 - **Cart redemption** — Spend points as a monetary discount on the cart page
 - **Points expiry** — Automatic expiration with cron command + 30-day warnings
 - **Bonus events** — Registration, birthday, and first-order bonuses (toggle on/off per channel)
-- **Tier system** — Bronze / Silver / Gold with earning multipliers (tiers only go up)
+- **Tier system** — Bronze / Silver / Gold with earning multipliers (spending points never lowers a tier)
 - **Admin panel** — Full management: accounts, transactions, manual adjustments, per-channel config
 - **Customer account** — Points balance, tier badge, paginated transaction history with running balance
 - **REST API** — Headless-ready endpoints for balance and redemption
@@ -199,7 +199,9 @@ Points are **shared across channels** (one account per customer), while earning/
 | `sylius.customer.post_register` event | Awards registration bonus |
 | `workflow.sylius_order_checkout.completed.complete` | Deducts redeemed points from balance |
 | `workflow.sylius_order.completed.cancel` | Restores redeemed points |
-| `workflow.sylius_payment.completed.refund` | Restores redeemed points on refund |
+| `workflow.sylius_payment.completed.refund` | Revokes earned points and restores redeemed points on refund |
+| `Sylius\Bundle\ApiBundle\Event\OrderCompleted` message | Awards earn points + first-order bonus for API checkouts |
+| `sylius_loyalty.tier_upgraded` event (dispatched) | Lets other code react when an account reaches a higher tier |
 | `sylius.menu.admin.main` event | Adds menu items under Customers, Marketing & Configuration |
 | Twig hooks | Cart widget, cart/checkout summary, customer show section, account menu |
 

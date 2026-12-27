@@ -50,8 +50,7 @@
 {% set thirty_days = "now"|date_modify("+30 days")|date("U") %}
 {% for transaction in transactions %}
     {% if transaction.expiresAt is not null
-       and not transaction.expired
-       and not transaction.type.isDebit
+       and transaction.remainingPoints > 0
        and transaction.expiresAt|date("U") <= thirty_days
        and transaction.expiresAt|date("U") >= now %}
         {% set expiring_soon = expiring_soon|merge([transaction]) %}
@@ -61,7 +60,7 @@
 {% if expiring_soon|length > 0 %}
     {% set expiring_points_total = 0 %}
     {% for t in expiring_soon %}
-        {% set expiring_points_total = expiring_points_total + t.points %}
+        {% set expiring_points_total = expiring_points_total + t.remainingPoints %}
     {% endfor %}
     <div class="alert alert-warning mb-4">
         <strong>{{ 'loyalty.ui.points_expiring_soon'|trans }}</strong><br>

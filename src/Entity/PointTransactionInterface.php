@@ -38,5 +38,12 @@ interface PointTransactionInterface extends ResourceInterface
 
     public function setExpired(bool $expired): void;
 
+    /**
+     * Points of a credit (earn, bonus, adjust) that have not been spent, revoked or expired yet.
+     */
+    public function getRemainingPoints(): int;
+
+    public function setRemainingPoints(int $remainingPoints): void;
+
     public function getCreatedAt(): ?\DateTimeInterface;
 }
