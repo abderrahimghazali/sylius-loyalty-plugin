@@ -78,6 +78,11 @@ final class BirthdayBonusCommand extends Command
             foreach ($customers as $customer) {
                 $account = $this->balanceManager->getOrCreateAccount($customer);
 
+                // A new account must be saved before it can be queried or found again for the next channel
+                if ($account->getId() === null) {
+                    $this->entityManager->flush();
+                }
+
                 // Check via DB query — scoped to channel + year
                 $existing = $this->transactionRepository->findBonusByDescriptionAndYear($account, $description, $year);
                 if ($existing !== null) {
